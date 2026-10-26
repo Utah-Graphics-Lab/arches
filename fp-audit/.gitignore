@@ -1,0 +1,8 @@
+# generated / build outputs (recreated by run_audit.sh)
+cases_gen.h
+results/
+spike/fp_test.elf
+spike/fp_test.dump
+arches/fp_test_kernel
+arches/fp_test_kernel.dump
+__pycache__/
