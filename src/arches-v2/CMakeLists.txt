@@ -69,6 +69,7 @@ target_link_libraries(arches
     TBB::tbb
     Threads::Threads
     arches::ramulator
+    arches::softfloat
     $<$<AND:$<CXX_COMPILER_ID:GNU>,$<VERSION_LESS:$<CXX_COMPILER_VERSION>,9.0>>:stdc++fs>
 )
 

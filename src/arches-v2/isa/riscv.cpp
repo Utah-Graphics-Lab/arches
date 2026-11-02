@@ -11,6 +11,8 @@
 #include "errors.hpp"
 #include "util/bit-manipulation.hpp"
 
+#include "softfloat/softfloat.h"
+
 namespace Arches { namespace ISA { namespace RISCV {
 
 InstructionTypeNameDatabase* InstructionTypeNameDatabase::_instance = nullptr;
@@ -135,7 +137,23 @@ MemoryRequest _prepare_amo(ExecutionItem* unit, Instruction const& instr)
 	return req;
 }
 
-InstructionInfo isa[32] = 
+// Floating-point arithmetic is done with SoftFloat (external/softfloat), as Spike does,
+// so results are RISC-V's bit for bit in every rounding mode, whatever the host CPU.
+
+// The rounding mode for one instruction: its rm field, or fcsr.frm when rm = 111 (DYN).
+// RISC-V numbers the modes 0 to 4 (RNE, RTZ, RDN, RUP, RMM) exactly as SoftFloat does.
+// 101 and 110 are reserved, so the instruction is illegal.
+static void set_rounding_mode(Instruction const& instr, ExecutionItem* unit)
+{
+	uint32_t rm = instr.r.rm;
+	if (rm == 0b111) rm = unit->float_regs->fcsr.frm;
+	if (rm > 0b100) throw ErrNoSuchInstr(instr);
+	softfloat_roundingMode = rm;
+}
+
+static constexpr uint32_t F32_SIGN = 0x8000'0000u; //sign bit, flipped to negate an operand
+
+InstructionInfo isa[32] =
 {
 	InstructionInfo(0b00000, META_DECL { return isa_LOAD[instr.i.funct3]; }),
 	InstructionInfo(0b00001, META_DECL { return isa_LOAD_FP[instr.i.funct3]; }),
@@ -161,19 +179,23 @@ InstructionInfo isa[32] =
 	InstructionInfo(0b01111, IMPL_NOTI),//64b
 	InstructionInfo(0b10000, "fmadd.s", InstrType::FFMAD, Encoding::R4,  RegFile::FLOAT, EXEC_DECL
 	{
-		unit->float_regs->registers[instr.r4.rd].f32 = (unit->float_regs->registers[instr.r4.rs1].f32 * unit->float_regs->registers[instr.r4.rs2].f32) + unit->float_regs->registers[instr.r4.rs3].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r4.rd].u32 = f32_mulAdd({unit->float_regs->registers[instr.r4.rs1].u32}, {unit->float_regs->registers[instr.r4.rs2].u32}, {unit->float_regs->registers[instr.r4.rs3].u32}).v;
 	}),
 	InstructionInfo(0b10001, "fmsub.s", InstrType::FFMAD, Encoding::R4,  RegFile::FLOAT, EXEC_DECL
 	{
-		unit->float_regs->registers[instr.r4.rd].f32 = (unit->float_regs->registers[instr.r4.rs1].f32 * unit->float_regs->registers[instr.r4.rs2].f32) - unit->float_regs->registers[instr.r4.rs3].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r4.rd].u32 = f32_mulAdd({unit->float_regs->registers[instr.r4.rs1].u32}, {unit->float_regs->registers[instr.r4.rs2].u32}, {unit->float_regs->registers[instr.r4.rs3].u32 ^ F32_SIGN}).v;
 	}),
 	InstructionInfo(0b10010, "fnmsub.s", InstrType::FFMAD, Encoding::R4,  RegFile::FLOAT, EXEC_DECL
 	{
-		unit->float_regs->registers[instr.r4.rd].f32 = -(unit->float_regs->registers[instr.r4.rs1].f32 * unit->float_regs->registers[instr.r4.rs2].f32) + unit->float_regs->registers[instr.r4.rs3].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r4.rd].u32 = f32_mulAdd({unit->float_regs->registers[instr.r4.rs1].u32 ^ F32_SIGN}, {unit->float_regs->registers[instr.r4.rs2].u32}, {unit->float_regs->registers[instr.r4.rs3].u32}).v;
 	}),
 	InstructionInfo(0b10011, "fnmadd.s", InstrType::FFMAD, Encoding::R4,  RegFile::FLOAT, EXEC_DECL
 	{
-		unit->float_regs->registers[instr.r4.rd].f32 = -(unit->float_regs->registers[instr.r4.rs1].f32 * unit->float_regs->registers[instr.r4.rs2].f32) - unit->float_regs->registers[instr.r4.rs3].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r4.rd].u32 = f32_mulAdd({unit->float_regs->registers[instr.r4.rs1].u32 ^ F32_SIGN}, {unit->float_regs->registers[instr.r4.rs2].u32}, {unit->float_regs->registers[instr.r4.rs3].u32 ^ F32_SIGN}).v;
 	}),
 	InstructionInfo(0b10100, META_DECL { return isa_OP_FP[instr.r.funct5]; }),
 	InstructionInfo(0b10101, IMPL_NOTI),//reserved
@@ -673,19 +695,23 @@ InstructionInfo const isa_OP_FP[32] = //r.funct5
 {
 	InstructionInfo(0b000'00, "fadd.s", InstrType::FADD, Encoding::R, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = unit->float_regs->registers[instr.r.rs1].f32 + unit->float_regs->registers[instr.r.rs2].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = f32_add({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}).v;
 	}),
 	InstructionInfo(0b000'01, "fsub.s", InstrType::FADD, Encoding::R, RegFile::FLOAT, EXEC_DECL
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = unit->float_regs->registers[instr.r.rs1].f32 - unit->float_regs->registers[instr.r.rs2].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = f32_sub({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}).v;
 	}),
 	InstructionInfo(0b000'10, "fmul.s", InstrType::FMUL, Encoding::R, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = unit->float_regs->registers[instr.r.rs1].f32 * unit->float_regs->registers[instr.r.rs2].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = f32_mul({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}).v;
 	}),
 	InstructionInfo(0b000'11, "fdiv.s", InstrType::FDIV, Encoding::R, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = unit->float_regs->registers[instr.r.rs1].f32 / unit->float_regs->registers[instr.r.rs2].f32;
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = f32_div({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}).v;
 	}),
 	InstructionInfo(0b001'00, META_DECL {return isa_OP_FSGNJ_FP[instr.r.funct3]; }),//FSGNJ
 	InstructionInfo(0b001'01, META_DECL {return isa_OP_0x14_FP[instr.r.funct3]; }),//0x14
@@ -697,11 +723,8 @@ InstructionInfo const isa_OP_FP[32] = //r.funct5
 	InstructionInfo(0b010'10, IMPL_NONE),
 	InstructionInfo(0b010'11, "fsqrt.s", InstrType::FSQRT, Encoding::R, RegFile::FLOAT, EXEC_DECL
 	{
-#if defined __aarch64__
-		unit->float_regs->registers[instr.r.rd].f32 = std::sqrt(unit->float_regs->registers[instr.r.rs1].f32);
-#else
-		unit->float_regs->registers[instr.r.rd].f32 = _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ps1(unit->float_regs->registers[instr.r.rs1].f32)));
-#endif
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = f32_sqrt({unit->float_regs->registers[instr.r.rs1].u32}).v;
 	}),
 	InstructionInfo(0b011'00, "fisqrt.s", InstrType::FSQRT, Encoding::R, RegFile::FLOAT, EXEC_DECL
 	{
@@ -819,19 +842,23 @@ InstructionInfo const isa_OP_0x68_FP[4] = //r.rs2
 {
 	InstructionInfo(0b0'0000, "fcvt.s.w", InstrType::CONVERT, Encoding::R, RegFile::FLOAT, RegFile::INT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = static_cast<float>(unit->int_regs->registers[instr.r.rs1].s32);
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = i32_to_f32(unit->int_regs->registers[instr.r.rs1].s32).v;
 	}),
 	InstructionInfo(0b0'0001, "fcvt.s.wu", InstrType::CONVERT, Encoding::R, RegFile::FLOAT, RegFile::INT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = static_cast<float>(unit->int_regs->registers[instr.r.rs1].u32);
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = ui32_to_f32(unit->int_regs->registers[instr.r.rs1].u32).v;
 	}),
 	InstructionInfo(0b0'0010, "fcvt.s.l", InstrType::CONVERT, Encoding::R, RegFile::FLOAT, RegFile::INT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = static_cast<float>(unit->int_regs->registers[instr.r.rs1].s64);
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = i64_to_f32(unit->int_regs->registers[instr.r.rs1].s64).v;
 	}),
 	InstructionInfo(0b0'0011, "fcvt.s.lu", InstrType::CONVERT, Encoding::R, RegFile::FLOAT, RegFile::INT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = static_cast<float>(unit->int_regs->registers[instr.r.rs1].u64);
+		set_rounding_mode(instr, unit);
+		unit->float_regs->registers[instr.r.rd].u32 = ui64_to_f32(unit->int_regs->registers[instr.r.rs1].u64).v;
 	}),
 };
 

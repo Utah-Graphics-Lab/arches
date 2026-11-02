@@ -89,3 +89,14 @@ target_link_libraries(arches_ramulator
 
 set_target_properties(arches_ramulator PROPERTIES FOLDER "Libraries")
 source_group(TREE "${PROJECT_SOURCE_DIR}" FILES ${ARCHES_RAMULATOR_SOURCES})
+
+# SoftFloat 3e, RISC-V specialization, copied unchanged from Spike (riscv-isa-sim c597c65).
+file(GLOB SOFTFLOAT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/*.c")
+list(REMOVE_ITEM SOFTFLOAT_SOURCES # not in Spike's softfloat.mk.in
+  "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/s_commonNaNToF128UI.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/s_commonNaNToF16UI.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/s_f128UIToCommonNaN.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/s_f16UIToCommonNaN.c")
+add_library(arches_softfloat STATIC ${SOFTFLOAT_SOURCES})
+add_library(arches::softfloat ALIAS arches_softfloat)
+set_target_properties(arches_softfloat PROPERTIES FOLDER "Libraries")
