@@ -21,8 +21,11 @@ Options: `SCENE=<name>` (default `triangle`), `DATASETS=<dir>`.
 
 Two groups: **shared** tests (82) run on both simulators; **CSR** tests (15:
 exception flags, dynamic rounding) run on Spike only, because CSR instructions
-currently crash Arches (SYSTEM opcode decoded without `funct3`, `isa/riscv.cpp:195`).
+currently crash Arches (SYSTEM opcode decoded without `funct3`, `isa/riscv.cpp:217`).
 
-Result on `1466426`: 41 of 82 shared tests differ (rounding mode ignored, x86
-NaN bits, `fmin`/`fmax` via `std::min`/`std::max`, float->int conversions,
-`fclass.s` decoded as `fmv.x.w`).
+Results (shared tests that differ from Spike):
+
+| Code | Differ | Why |
+|---|---|---|
+| `1466426` (class code) | 41 of 82 (42 when Arches is built on an AVX-512 host, which changes the `fcvt.l.s` cast) | rounding mode ignored, x86 NaN bits, `fmin`/`fmax` via `std::min`/`std::max`, float->int conversions, `fclass.s` decoded as `fmv.x.w` |
+| `4d0aea3` (SoftFloat for the 13 rounding instructions) | **24 of 82** | `fmin`/`fmax`, float->int conversions, `fclass.s` |
