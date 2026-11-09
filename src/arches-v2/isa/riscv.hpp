@@ -510,6 +510,7 @@ public:
 extern InstructionInfo isa[32];
 
 extern InstructionInfo const isa_SYSTEM[2];
+extern InstructionInfo const isa_CSR[8];
 
 extern InstructionInfo const isa_LOAD[7];
 extern InstructionInfo const isa_STORE[4];
