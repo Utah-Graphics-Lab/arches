@@ -182,6 +182,9 @@ static void exec_csr(Instruction const& instr, ExecutionItem* unit, uint op, boo
 }
 
 static constexpr uint32_t F32_SIGN = 0x8000'0000u; //sign bit, flipped to negate an operand
+static constexpr uint32_t F32_CANONICAL_NAN = 0x7FC0'0000u; //RISC-V's canonical NaN
+// NaN: all exponent bits 1 and a nonzero fraction (SoftFloat's isNaNF32UI).
+static bool f32_is_nan(uint32_t a) { return (a & 0x7F80'0000u) == 0x7F80'0000u && (a & 0x007F'FFFFu); }
 
 InstructionInfo isa[32] =
 {
@@ -811,16 +814,25 @@ InstructionInfo const isa_OP_FP[32] = //r.funct5
 	InstructionInfo(0b110'10, META_DECL {return isa_OP_0x68_FP[instr.r.rs2]; }),//0x68
 	InstructionInfo(0b110'11, IMPL_NONE),
 
-	InstructionInfo(0b111'00, "fmv.x.w", InstrType::MOVE, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
-	{
-		unit->int_regs->registers[instr.r.rd].s64 = unit->float_regs->registers[instr.r.rs1].s32;
-	}),
+	InstructionInfo(0b111'00, META_DECL {return isa_OP_0x70_FP[instr.r.funct3 & 1]; }),//0x70: funct3 000 fmv.x.w, 001 fclass.s
 	InstructionInfo(0b111'01, IMPL_NOTI),
 	InstructionInfo(0b111'10, "fmv.w.x", InstrType::MOVE, Encoding::R, RegFile::FLOAT, RegFile::INT, EXEC_DECL 
 	{
 		unit->float_regs->registers[instr.r.rd].u32 = unit->int_regs->registers[instr.r.rs1].u32;
 	}),
 	InstructionInfo(0b1'1111, IMPL_NOTI),
+};
+
+InstructionInfo const isa_OP_0x70_FP[2] = //r.funct3
+{
+	InstructionInfo(0b0'0000, "fmv.x.w", InstrType::MOVE, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
+	{
+		unit->int_regs->registers[instr.r.rd].s64 = unit->float_regs->registers[instr.r.rs1].s32;
+	}),
+	InstructionInfo(0b0'0001, "fclass.s", InstrType::MOVE, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
+	{
+		unit->int_regs->registers[instr.r.rd].u64 = f32_classify({unit->float_regs->registers[instr.r.rs1].u32}); // no flags, as in Spike
+	}),
 };
 
 InstructionInfo const isa_OP_FSGNJ_FP[3] = //r.funct3
@@ -845,11 +857,21 @@ InstructionInfo const isa_OP_0x14_FP[2] = //r.funct3
 {
 	InstructionInfo(0b0'0000, "fmin.s", InstrType::FMIN_MAX, Encoding::R, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = std::min(unit->float_regs->registers[instr.r.rs1].f32, unit->float_regs->registers[instr.r.rs2].f32);
+		// As Spike's fmin_s.h: -0 < +0; one NaN -> the other operand; two NaNs -> canonical NaN; sNaN sets NV.
+		uint32_t a = unit->float_regs->registers[instr.r.rs1].u32, b = unit->float_regs->registers[instr.r.rs2].u32;
+		bool less = f32_lt_quiet({a}, {b}) || (f32_eq({a}, {b}) && (a & F32_SIGN));
+		if (f32_is_nan(a) && f32_is_nan(b)) unit->float_regs->registers[instr.r.rd].u32 = F32_CANONICAL_NAN;
+		else unit->float_regs->registers[instr.r.rd].u32 = (less || f32_is_nan(b)) ? a : b;
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0001, "fmax.s", InstrType::FMIN_MAX, Encoding::R, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->float_regs->registers[instr.r.rd].f32 = std::max(unit->float_regs->registers[instr.r.rs1].f32, unit->float_regs->registers[instr.r.rs2].f32);
+		// As Spike's fmax_s.h: +0 > -0; one NaN -> the other operand; two NaNs -> canonical NaN; sNaN sets NV.
+		uint32_t a = unit->float_regs->registers[instr.r.rs1].u32, b = unit->float_regs->registers[instr.r.rs2].u32;
+		bool greater = f32_lt_quiet({b}, {a}) || (f32_eq({b}, {a}) && (b & F32_SIGN));
+		if (f32_is_nan(a) && f32_is_nan(b)) unit->float_regs->registers[instr.r.rd].u32 = F32_CANONICAL_NAN;
+		else unit->float_regs->registers[instr.r.rd].u32 = (greater || f32_is_nan(b)) ? a : b;
+		accrue_flags(unit);
 	}),
 };
 
@@ -857,15 +879,18 @@ InstructionInfo const isa_OP_FCMP_FP[3] = //r.funct3
 {
 	InstructionInfo(0b0'0000, "fle.s", InstrType::FCMP, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].u64 = (unit->float_regs->registers[instr.r.rs1].f32 <= unit->float_regs->registers[instr.r.rs2].f32);
+		unit->int_regs->registers[instr.r.rd].u64 = f32_le({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}); // signaling: any NaN sets NV
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0001, "flt.s", InstrType::FCMP, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].u64 = (unit->float_regs->registers[instr.r.rs1].f32 <  unit->float_regs->registers[instr.r.rs2].f32);
+		unit->int_regs->registers[instr.r.rd].u64 = f32_lt({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}); // signaling: any NaN sets NV
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0010, "feq.s", InstrType::FCMP, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].u64 = (unit->float_regs->registers[instr.r.rs1].f32 == unit->float_regs->registers[instr.r.rs2].f32);
+		unit->int_regs->registers[instr.r.rd].u64 = f32_eq({unit->float_regs->registers[instr.r.rs1].u32}, {unit->float_regs->registers[instr.r.rs2].u32}); // quiet: only sNaN sets NV
+		accrue_flags(unit);
 	}),
 };
 
@@ -873,19 +898,27 @@ InstructionInfo const isa_OP_0x60_FP[4] = //r.rs2
 {
 	InstructionInfo(0b0'0000, "fcvt.w.s", InstrType::CONVERT, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].s32 = static_cast<int32_t>(unit->float_regs->registers[instr.r.rs1].f32);
+		set_rounding_mode(instr, unit);
+		unit->int_regs->registers[instr.r.rd].s64 = (int32_t)f32_to_i32({unit->float_regs->registers[instr.r.rs1].u32}, softfloat_roundingMode, true); // sign-extended, as Spike's sext32
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0001, "fcvt.wu.s", InstrType::CONVERT, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].u32 = static_cast<uint32_t>(unit->float_regs->registers[instr.r.rs1].f32);
+		set_rounding_mode(instr, unit);
+		unit->int_regs->registers[instr.r.rd].s64 = (int32_t)f32_to_ui32({unit->float_regs->registers[instr.r.rs1].u32}, softfloat_roundingMode, true); // sign-extended, as Spike's sext32
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0010, "fcvt.l.s", InstrType::CONVERT, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].s64 = static_cast<uint64_t>(unit->float_regs->registers[instr.r.rs1].f32);
+		set_rounding_mode(instr, unit);
+		unit->int_regs->registers[instr.r.rd].s64 = f32_to_i64({unit->float_regs->registers[instr.r.rs1].u32}, softfloat_roundingMode, true);
+		accrue_flags(unit);
 	}),
 	InstructionInfo(0b0'0011, "fcvt.lu.s", InstrType::CONVERT, Encoding::R, RegFile::INT, RegFile::FLOAT, EXEC_DECL 
 	{
-		unit->int_regs->registers[instr.r.rd].u64 = static_cast<uint64_t>(unit->float_regs->registers[instr.r.rs1].f32);
+		set_rounding_mode(instr, unit);
+		unit->int_regs->registers[instr.r.rd].u64 = f32_to_ui64({unit->float_regs->registers[instr.r.rs1].u32}, softfloat_roundingMode, true);
+		accrue_flags(unit);
 	}),
 };
 
