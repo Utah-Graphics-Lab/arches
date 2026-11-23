@@ -1,7 +1,7 @@
 // Arches wrapper: a TRaX kernel in which ONE thread runs the shared test group
 // and writes the raw results into the framebuffer. Arches saves the framebuffer
 // as a lossless PNG (arches-out.png), which compare.py decodes back into 32-bit words.
-// Since the CSR fix (design note D1), the CSR group runs here too, after the shared group.
+// Since the CSR fix, the CSR group runs here too, after the shared group.
 #include "stdafx.hpp"
 #include "include.hpp"
 #include "custom-instr.hpp"
