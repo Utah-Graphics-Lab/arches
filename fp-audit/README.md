@@ -7,17 +7,17 @@ bits differ.
     ./fp-audit/run_audit.sh            # report -> fp-audit/results/report.md
 
 Requirements: the RISC-V toolchain (`riscv64-unknown-elf-gcc`), Spike on PATH,
-a built Arches (`build/src/arches-v2/arches-v2`), Python 3 with Pillow.
-Options: `SCENE=<name>` (default `triangle`), `DATASETS=<dir>`.
+a built Arches (`make`, which gives `build/release/arches`), Python 3 with Pillow.
+Options: `SCENE=<name>` (default `cornell-box`), `DATASETS=<dir>`, `ARCHES=<simulator>`.
 
 | File | Purpose |
 |---|---|
 | `cases.py` | the test list: instruction, input bit patterns, rounding mode, expected result |
 | `gen.py` | generates `cases_gen.h` (one `asm volatile` instruction per test) |
 | `spike/` | bare-metal wrapper; results dumped with `spike +signature=...` |
-| `arches/` | TRaX-kernel wrapper; results written to the framebuffer, read back from `out.png` |
+| `arches/` | TRaX-kernel wrapper; results written to the framebuffer, read back from `arches-out.png` |
 | `compare.py` | compares both, writes `results/report.md` |
-| `run_audit.sh` | runs everything; temporarily installs the test kernel as `src/trax-kernel/riscv/kernel` and always restores it |
+| `run_audit.sh` | runs everything; gives Arches the test kernel with `--kernel-path` |
 
 Two groups: **shared** tests (82) and **CSR** tests (15: exception flags,
 dynamic rounding). Both run on both simulators. Before `11e2d10`, the CSR

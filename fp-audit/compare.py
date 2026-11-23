@@ -1,7 +1,7 @@
 """Compare Spike (reference) and Arches results for every test case.
 
 Inputs (in results/):  spike.sig  (Spike signature dump, one 32-bit word per line)
-                       out.png    (Arches framebuffer; word i is pixel i, RGBA = little-endian bytes)
+                       arches-out.png    (Arches framebuffer; word i is pixel i, RGBA = little-endian bytes)
 Output: results/report.md, plus a summary on stdout.
 """
 import os, struct, sys
@@ -54,7 +54,7 @@ def main():
     sp = spike_words(os.path.join(res, "spike.sig"))
     n_sh = sum(words(c) for c in SHARED)
     n_csr = sum(words(c) for c in CSR)
-    ar = arches_words(os.path.join(res, "out.png"), 1 + n_sh + n_csr)
+    ar = arches_words(os.path.join(res, "arches-out.png"), 1 + n_sh + n_csr)
     assert sp[0] == MARK, "Spike marker missing: 0x%08X" % sp[0]
     assert ar[0] == MARK, "Arches marker missing: 0x%08X (did the kernel run?)" % ar[0]
 
