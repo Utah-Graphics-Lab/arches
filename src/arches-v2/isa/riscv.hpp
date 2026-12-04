@@ -510,6 +510,7 @@ public:
 extern InstructionInfo isa[32];
 
 extern InstructionInfo const isa_SYSTEM[2];
+extern InstructionInfo const isa_CSR[8];
 
 extern InstructionInfo const isa_LOAD[7];
 extern InstructionInfo const isa_STORE[4];
@@ -549,6 +550,7 @@ extern InstructionInfo const isa_OP_0x14_FP[2];
 extern InstructionInfo const isa_OP_FCMP_FP[3];
 extern InstructionInfo const isa_OP_0x60_FP[4];
 extern InstructionInfo const isa_OP_0x68_FP[4];
+extern InstructionInfo const isa_OP_0x70_FP[2];
 
 #define META_DECL [](Instruction const& instr) -> InstructionInfo const&
 #define EXEC_DECL [](Instruction const& instr, ExecutionItem* unit) -> void

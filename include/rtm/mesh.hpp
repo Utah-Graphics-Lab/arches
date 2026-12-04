@@ -514,7 +514,9 @@ public:
 				{
 					std::string str = swap_path(read_str(data, index), texture_path);
 					materials.back().albedo_texture = Texture2D(str);
-					materials.back().use_am = 1;
+					// A texture file that fails to load has no texels and no valid size. Marking the material
+					// as textured anyway made the texture unit divide by a zero width (SIGFPE). Treat it as untextured.
+					materials.back().use_am = materials.back().albedo_texture.texels != nullptr;
 				}
 				//else if(data[index - 2] == 's') //map_Ns
 				//{
